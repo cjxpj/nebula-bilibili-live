@@ -202,6 +202,7 @@ try=错主:
     live:%是活%
     title:%信.title%
     uname::%名%
+    face:%信.face%
     cover:%信.cover%
     online:%信.online%
     area:%信.area%
@@ -220,6 +221,7 @@ try=错主:
         live:false
         title:
         uname:%房.remark%
+        face:
         cover:
         online:0
         area:
@@ -281,22 +283,50 @@ try=错主:
         返回 %文%
 %文%
 
-// 发送通知：把一条直播事件通知逐个推送到所有已启用的机器人目标。
+// 发送通知：按直播间配置的机器人列表逐个推送，目标需已启用且绑定在直播间里。
 [函数]直播通知 配 事
 房:%事.room%
 信:%事.info%
 旧:%事.old%
 文:$直播消息 %事.event% %房% %旧% %信%$
 目标列:%配.targets%
+房目标:%房.targets%
+有房目:$直播是列表 %房目标%$
 遍历:序,目=%目标列%
     如果:%目.enabled%==true
-        果:$直播发送目标 %目% %文%$
-        正常:$直播结果正常 %果%$
-        平名:$直播平台名称 %目.platform%$
-        如果:%正常%==true
-            $打印 哔哩哔哩直播推送：%平名% %目.target% 推送成功$
-        否则
-            $打印 哔哩哔哩直播推送：%平名% %目.target% 推送失败：%果%$
+        选中:true
+        如果:%有房目%==true
+            选中:false
+            目长:$JSON长度 %房目标%$
+            循环:j=%目长%
+                编:$JSON解析 %房目标% %j%$
+                如果:%编%==%目.id%
+                    选中:true
+                如果尾
+            结束
+        如果尾
+        如果:%选中%==true
+            账号列:$直播账号列 %目%$
+            长:$JSON长度 %账号列%$
+            平名:$直播平台名称 %目.platform%$
+            循环:i=%长%
+                账:$JSON解析 %账号列% %i%$
+                子:@{
+                    platform::%目.platform%
+                    account::%账%
+                    type::%目.type%
+                    target::%目.target%
+                }
+                果:$直播发送目标 %子% %文%$
+                正常:$直播结果正常 %果%$
+                账文:%账%
+                如果:%账文%==
+                    账文:默认账号
+                如果尾
+                如果:%正常%==true
+                    $打印 哔哩哔哩直播推送：%平名% %账文% %目.target% 推送成功$
+                否则
+                    $打印 哔哩哔哩直播推送：%平名% %账文% %目.target% 推送失败：%果%$
 
 // 检查全部：逐个查询已启用的直播间，比较前后状态并在开播 / 下播 / 改标题时发送通知。
 [函数]直播检查全部 配
@@ -332,21 +362,21 @@ try=错:
                     如果尾
                     新活:%新.live%
                     如果:%有过%==true
-                        如果:%旧活%!=true&&%新活%==true&&%配.notify_start%==true
+                        如果:%旧活%!=true&&%新活%==true&&%房.notify_start%==true
                             待发+:@{
                                 event::start
                                 room:%房%
                                 old:%旧%
                                 info:%新%
                             }
-                        否则如果:%旧活%==true&&%新活%!=true&&%配.notify_end%==true
+                        否则如果:%旧活%==true&&%新活%!=true&&%房.notify_end%==true
                             待发+:@{
                                 event::end
                                 room:%房%
                                 old:%旧%
                                 info:%新%
                             }
-                        否则如果:%旧活%==true&&%新活%==true&&%配.notify_title%==true&&%旧题%!=%新.title%&&%旧题%!=&&%新.title%!=
+                        否则如果:%旧活%==true&&%新活%==true&&%房.notify_title%==true&&%旧题%!=%新.title%&&%旧题%!=&&%新.title%!=
                             待发+:@{
                                 event::title
                                 room:%房%

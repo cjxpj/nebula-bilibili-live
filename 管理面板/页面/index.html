@@ -2,10 +2,6 @@
 
 <div class="bili" id="app">
   <div class="topbar">
-    <div class="title-area">
-      <div class="title">哔哩哔哩直播推送</div>
-      <div class="sub" id="summary">加载中…</div>
-    </div>
     <div class="top-ops">
       <button id="refreshAll" class="nb-btn" type="button" title="立即检查所有已启用的直播间">立即检查</button>
       <button id="reload" class="nb-btn" type="button">刷新</button>
@@ -25,14 +21,9 @@
           <input id="interval" class="nb-input num-input" type="number" min="10" max="3600" step="1" autocomplete="off">
           <span>秒</span>
         </div>
-        <div class="checks">
-          <label class="nb-check"><input id="notifyStart" type="checkbox" checked> 开播推送</label>
-          <label class="nb-check"><input id="notifyEnd" type="checkbox"> 下播通知</label>
-          <label class="nb-check"><input id="notifyTitle" type="checkbox"> 标题变更</label>
-        </div>
         <button id="saveSettings" class="nb-btn nb-btn-primary" type="button">保存设置</button>
       </div>
-      <div class="nb-hint">定时向 B站查询直播间状态；开播 / 下播 / 标题变化时推送到下方所有已启用的机器人目标。</div>
+      <div class="nb-hint">定时向 B站查询直播间状态；每个直播间可在下方单独设置开关、通知类型与推送机器人。</div>
     </section>
 
     <div class="columns">
@@ -59,17 +50,17 @@
             <select id="tPlatform" class="nb-select"></select>
           </div>
           <div class="nb-field">
-            <label for="tAccount">机器人账号</label>
-            <input id="tAccount" class="nb-input" list="accountList" placeholder="选择或填写账号节" autocomplete="off">
-            <datalist id="accountList"></datalist>
-            <span class="nb-hint" id="accountHint"></span>
-          </div>
-          <div class="nb-field">
             <label for="tType">目标类型</label>
             <select id="tType" class="nb-select">
               <option value="group">群聊</option>
               <option value="user">私聊</option>
             </select>
+          </div>
+          <div class="nb-field account-field">
+            <label>机器人账号（可多选）</label>
+            <div id="accountChecks" class="account-checks"></div>
+            <input id="tAccount" class="nb-input" type="text" placeholder="手动填写其他账号节，多个用逗号分隔（可选）" autocomplete="off">
+            <span class="nb-hint" id="accountHint"></span>
           </div>
           <div class="nb-field target-id-field">
             <label for="tTarget" id="tTargetLabel">目标 ID</label>
@@ -101,7 +92,7 @@
     { id: 'discord', name: 'Discord机器人', groupLabel: '频道 ID', userLabel: '用户 ID', groupPh: '频道 ID', userPh: '用户 ID' },
   ]
 
-  let state = { enabled: true, interval: 60, notify_start: true, notify_end: false, notify_title: false, rooms: [], targets: [], bots: {}, updated: 0 }
+  let state = { enabled: true, interval: 60, rooms: [], targets: [], bots: {}, updated: 0 }
   let settingsDirty = false
   let busy = false
   let toastTimer = 0
@@ -126,16 +117,6 @@
     return meta ? meta.name : (fallback || id || '未知平台')
   }
 
-  function formatTime(ts) {
-    const n = Number(ts) || 0
-    if (!n) return ''
-    try {
-      return new Date(n * 1000).toLocaleString('zh-CN', { hour12: false })
-    } catch (e) {
-      return String(n)
-    }
-  }
-
   function setBusy(text) {
     $('refreshAll').disabled = !!text
     $('refreshAll').textContent = text || '立即检查'
@@ -144,24 +125,53 @@
   function applySettings() {
     $('enabled').checked = state.enabled !== false
     $('interval').value = String(Number(state.interval) || 60)
-    $('notifyStart').checked = state.notify_start !== false
-    $('notifyEnd').checked = state.notify_end === true
-    $('notifyTitle').checked = state.notify_title === true
     settingsDirty = false
   }
 
-  function renderSummary() {
-    const rooms = Array.isArray(state.rooms) ? state.rooms : []
-    const targets = Array.isArray(state.targets) ? state.targets : []
-    const roomOn = rooms.filter((r) => r.enabled === true).length
-    const targetOn = targets.filter((t) => t.enabled === true).length
-    const live = rooms.filter((r) => r.live === true).length
-    const bits = []
-    bits.push(state.enabled === false ? '监控已停用' : '监控运行中')
-    bits.push('直播间 ' + rooms.length + ' 个（启用 ' + roomOn + '，直播中 ' + live + '）')
-    bits.push('推送目标 ' + targets.length + ' 个（启用 ' + targetOn + '）')
-    if (state.updated > 0) bits.push('上次检查 ' + formatTime(state.updated))
-    $('summary').textContent = bits.join(' · ')
+  const PLATFORM_BADGE = { qq: 'Q', feishu: '飞', yunhu: '云', dingtalk: '钉', wechat: '微', discord: 'D' }
+
+  function platformBadge(id) {
+    return PLATFORM_BADGE[id] || '?'
+  }
+
+  function createAvatar(src, fallbackText, cls) {
+    const el = document.createElement('span')
+    el.className = 'avatar' + (cls ? ' ' + cls : '')
+    const text = String(fallbackText || '?').trim()
+    el.textContent = (text.charAt(0) || '?').toUpperCase()
+    const url = String(src || '').trim()
+    if (/^(https?:\/\/|data:image\/)/i.test(url)) {
+      const img = document.createElement('img')
+      img.src = url
+      img.alt = ''
+      img.loading = 'lazy'
+      img.referrerPolicy = 'no-referrer'
+      img.addEventListener('error', () => { img.remove(); el.textContent = (text.charAt(0) || '?').toUpperCase() })
+      el.appendChild(img)
+    }
+    return el
+  }
+
+  function findBot(platform, account) {
+    const list = Array.isArray((state.bots || {})[platform]) ? state.bots[platform] : []
+    const key = String(account || '').trim()
+    let hit = list.find((b) => String(b.account || '').trim() === key)
+    if (!hit && !key) hit = list.find((b) => !String(b.account || '').trim())
+    return hit || null
+  }
+
+  function targetAccounts(t) {
+    return Array.isArray(t.accounts) ? t.accounts : (t.account ? [t.account] : [])
+  }
+
+  function accountLabel(a) {
+    return String(a || '').trim() || '默认账号'
+  }
+
+  function targetLabel(t) {
+    const pn = platformName(t.platform, t.platform_name)
+    const acc = targetAccounts(t).map(accountLabel).join('、') || '默认账号'
+    return pn + ' · ' + acc + ' · ' + (t.target || '')
   }
 
   function makeTag(text, cls) {
@@ -201,8 +211,23 @@
     return label
   }
 
+  async function updateRoom(roomId, patch, okMsg) {
+    if (busy) return
+    busy = true
+    try {
+      await api({ type: 'bili_room_update', data: Object.assign({ room_id: roomId }, patch) }, { noRetry: true })
+      if (okMsg) toast(okMsg)
+    } catch (e) {
+      toast((e && e.message ? e.message : String(e)), true)
+    } finally {
+      busy = false
+      await load(true)
+    }
+  }
+
   function renderRooms() {
     const rooms = Array.isArray(state.rooms) ? state.rooms : []
+    const targets = Array.isArray(state.targets) ? state.targets : []
     const box = $('roomList')
     box.innerHTML = ''
     const enabledCount = rooms.filter((r) => r.enabled === true).length
@@ -213,21 +238,9 @@
       const row = document.createElement('div')
       row.className = 'room' + (it.enabled === true ? '' : ' off')
 
-      const cover = document.createElement('div')
-      cover.className = 'room-cover'
-      const src = String(it.cover || '')
-      if (/^https?:\/\//i.test(src)) {
-        const img = document.createElement('img')
-        img.src = src
-        img.alt = ''
-        img.loading = 'lazy'
-        img.referrerPolicy = 'no-referrer'
-        img.addEventListener('error', () => { cover.textContent = 'B站直播' })
-        cover.appendChild(img)
-      } else {
-        cover.textContent = 'B站直播'
-      }
-      row.appendChild(cover)
+      const avatar = createAvatar(it.face, (it.uname || it.remark || it.room_id || 'B'), 'room-avatar')
+      avatar.title = it.uname || it.remark || ('直播间 ' + (it.room_id || ''))
+      row.appendChild(avatar)
 
       const main = document.createElement('div')
       main.className = 'room-main'
@@ -276,6 +289,89 @@
         errEl.textContent = '检查失败：' + it.error
         main.appendChild(errEl)
       }
+
+      const cfg = document.createElement('div')
+      cfg.className = 'room-config'
+
+      const flags = document.createElement('div')
+      flags.className = 'room-flags'
+      const flagDefs = [
+        { key: 'notify_start', label: '开播推送' },
+        { key: 'notify_end', label: '下播通知' },
+        { key: 'notify_title', label: '标题变更' },
+      ]
+      for (const f of flagDefs) {
+        const lab = document.createElement('label')
+        lab.className = 'nb-check'
+        const cb = document.createElement('input')
+        cb.type = 'checkbox'
+        cb.checked = it[f.key] === true
+        cb.disabled = busy
+        cb.addEventListener('change', async () => {
+          if (busy) {
+            cb.checked = !cb.checked
+            return
+          }
+          cb.disabled = true
+          await updateRoom(it.room_id, { [f.key]: cb.checked }, (cb.checked ? '已开启' : '已关闭') + f.label)
+        })
+        const span = document.createElement('span')
+        span.textContent = f.label
+        lab.appendChild(cb)
+        lab.appendChild(span)
+        flags.appendChild(lab)
+      }
+      cfg.appendChild(flags)
+
+      const targetsRow = document.createElement('div')
+      targetsRow.className = 'room-targets'
+      const tgtTitle = document.createElement('div')
+      tgtTitle.className = 'room-targets-title'
+      tgtTitle.textContent = '推送机器人'
+      targetsRow.appendChild(tgtTitle)
+      if (!targets.length) {
+        const empty = document.createElement('span')
+        empty.className = 'nb-hint'
+        empty.textContent = '还没有推送机器人，请先在右侧添加'
+        targetsRow.appendChild(empty)
+      } else {
+        const selected = new Set((Array.isArray(it.targets) ? it.targets : []).map(String))
+        const chips = document.createElement('div')
+        chips.className = 'room-target-list'
+        for (const t of targets) {
+          const tid = String(t.id)
+          const chip = document.createElement('label')
+          chip.className = 'room-target-check' + (t.enabled === true ? '' : ' off')
+          const cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = selected.has(tid)
+          cb.disabled = busy
+          cb.addEventListener('change', async () => {
+            if (busy) {
+              cb.checked = !cb.checked
+              return
+            }
+            cb.disabled = true
+            const next = new Set(selected)
+            if (cb.checked) next.add(tid)
+            else next.delete(tid)
+            const ids = targets.map((x) => String(x.id)).filter((id) => next.has(id))
+            await updateRoom(it.room_id, { targets: ids }, '已更新推送机器人')
+          })
+          chip.appendChild(cb)
+          const first = targetAccounts(t)[0] || ''
+          const bot = findBot(t.platform, first)
+          chip.appendChild(createAvatar(bot && bot.avatar, platformBadge(t.platform), 'avatar-mini'))
+          const span = document.createElement('span')
+          span.textContent = targetLabel(t)
+          chip.appendChild(span)
+          chip.title = targetLabel(t) + '（' + (t.type === 'group' ? '群聊' : '私聊') + '）'
+          chips.appendChild(chip)
+        }
+        targetsRow.appendChild(chips)
+      }
+      cfg.appendChild(targetsRow)
+      main.appendChild(cfg)
 
       const ops = document.createElement('div')
       ops.className = 'room-ops'
@@ -332,15 +428,27 @@
       const row = document.createElement('div')
       row.className = 'target-item' + (it.enabled === true ? '' : ' off')
 
+      const avatars = document.createElement('div')
+      avatars.className = 'target-avatars'
+      const accs = targetAccounts(it)
+      if (!accs.length) accs.push('')
+      for (const a of accs) {
+        const bot = findBot(it.platform, a)
+        const av = createAvatar(bot && bot.avatar, platformBadge(it.platform), 'target-avatar')
+        av.title = (bot && bot.label) || accountLabel(a)
+        avatars.appendChild(av)
+      }
+      row.appendChild(avatars)
+
       const main = document.createElement('div')
       main.className = 'target-main'
 
       const head = document.createElement('div')
       head.className = 'target-head'
       head.appendChild(makeTag(platformName(it.platform, it.platform_name)))
-      const accText = String(it.account || '').trim()
+      const accList = targetAccounts(it).map(accountLabel)
       const label = document.createElement('span')
-      label.textContent = accText ? ('账号 ' + accText) : '默认账号'
+      label.textContent = '账号 ' + (accList.length ? accList.join('、') : '默认账号')
       head.appendChild(label)
       if (it.enabled !== true) head.appendChild(makeTag('已停用'))
       main.appendChild(head)
@@ -426,29 +534,33 @@
     const pid = $('tPlatform').value
     const meta = platformMeta(pid)
     const bots = Array.isArray((state.bots || {})[pid]) ? state.bots[pid] : []
-    const list = $('accountList')
-    list.innerHTML = ''
-    const labels = []
-    for (const b of bots) {
-      if (b.account) {
-        const opt = document.createElement('option')
-        opt.value = b.account
-        opt.label = b.label || b.account
-        list.appendChild(opt)
-      }
-      labels.push((b.label || b.account || '默认') + (b.enabled === true ? '' : '（未启用）'))
+    const box = $('accountChecks')
+    box.innerHTML = ''
+    const list = bots.slice()
+    if (!list.length && pid === 'yunhu') {
+      list.push({ platform: 'yunhu', account: '默认', label: '云湖 · 默认', avatar: '', enabled: true })
     }
-    if (labels.length) {
-      $('accountHint').textContent = '检测到：' + labels.join('；')
+    for (const b of list) {
+      const label = document.createElement('label')
+      label.className = 'account-check'
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.value = String(b.account || '')
+      label.appendChild(cb)
+      label.appendChild(createAvatar(b.avatar, platformBadge(pid), 'avatar-mini'))
+      const text = document.createElement('span')
+      const acc = String(b.account || '').trim()
+      text.textContent = (acc ? (b.label || acc) : (b.label || '默认账号')) + (b.enabled === true ? '' : '（未启用）')
+      label.title = acc || '默认账号'
+      label.appendChild(text)
+      box.appendChild(label)
+    }
+    if (bots.length) {
+      $('accountHint').textContent = '勾选要使用的机器人，可多选；未检测到的账号可在下方手动填写'
     } else if (pid === 'yunhu') {
-      $('accountHint').textContent = '云湖机器人使用默认配置账号，可留空'
+      $('accountHint').textContent = '未检测到云湖机器人配置，可先到「对接机器人」添加'
     } else {
-      $('accountHint').textContent = '未检测到 ' + meta.name + ' 配置，请先到「对接机器人」添加'
-    }
-    if (pid === 'yunhu') {
-      $('tAccount').placeholder = '默认账号，可留空'
-    } else {
-      $('tAccount').placeholder = '选择或填写 ' + meta.name + ' 的账号节'
+      $('accountHint').textContent = '未检测到 ' + meta.name + ' 配置，请先到「对接机器人」添加，或在下方手动填写账号节'
     }
   }
 
@@ -461,7 +573,6 @@
   }
 
   function renderAll() {
-    renderSummary()
     renderRooms()
     renderTargets()
     updateAccountHint()
@@ -497,9 +608,6 @@
         data: {
           enabled: $('enabled').checked,
           interval,
-          notify_start: $('notifyStart').checked,
-          notify_end: $('notifyEnd').checked,
-          notify_title: $('notifyTitle').checked,
         },
       }, { noRetry: true })
       settingsDirty = false
@@ -564,9 +672,24 @@
   async function addTarget() {
     if (busy) return
     const platform = $('tPlatform').value
-    const account = $('tAccount').value.trim()
     const type = $('tType').value
     const target = $('tTarget').value.trim()
+    const accounts = []
+    for (const cb of document.querySelectorAll('#accountChecks input[type=checkbox]')) {
+      if (cb.checked) accounts.push(cb.value)
+    }
+    const extra = $('tAccount').value.trim()
+    if (extra) {
+      for (const part of extra.split(/[,，]/)) {
+        const value = part.trim()
+        if (value) accounts.push(value)
+      }
+    }
+    const uniq = Array.from(new Set(accounts))
+    if (!uniq.length) {
+      toast('请至少勾选一个机器人账号，或在下方手动填写', true)
+      return
+    }
     if (!target) {
       toast('请填写推送目标 ID', true)
       $('tTarget').focus()
@@ -578,9 +701,10 @@
     try {
       await api({
         type: 'bili_target_save',
-        data: { platform, account, type, target, enabled: true },
+        data: { platform, accounts: uniq, type, target, enabled: true },
       }, { noRetry: true })
       $('tTarget').value = ''
+      $('tAccount').value = ''
       toast('已添加推送目标')
       await load(true)
     } catch (e) {
@@ -602,9 +726,6 @@
 
   $('enabled').addEventListener('change', () => { settingsDirty = true })
   $('interval').addEventListener('input', () => { settingsDirty = true })
-  $('notifyStart').addEventListener('change', () => { settingsDirty = true })
-  $('notifyEnd').addEventListener('change', () => { settingsDirty = true })
-  $('notifyTitle').addEventListener('change', () => { settingsDirty = true })
   $('saveSettings').addEventListener('click', saveSettings)
   $('addRoom').addEventListener('click', addRoom)
   $('roomInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') addRoom() })

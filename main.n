@@ -15,6 +15,7 @@
     $面事.监听 bili_room_add %函数@面板添加房间%$
     $面事.监听 bili_room_remove %函数@面板删除房间%$
     $面事.监听 bili_room_toggle %函数@面板开关房间%$
+    $面事.监听 bili_room_update %函数@面板保存房间%$
     $面事.监听 bili_room_refresh %函数@面板刷新房间%$
     $面事.监听 bili_target_save %函数@面板保存目标%$
     $面事.监听 bili_target_remove %函数@面板删除目标%$

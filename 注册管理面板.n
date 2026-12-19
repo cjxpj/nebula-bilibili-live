@@ -24,11 +24,16 @@ false
         room_id::%号%
         remark::%房.remark%
         enabled:%房.enabled%
+        notify_start:%房.notify_start%
+        notify_end:%房.notify_end%
+        notify_title:%房.notify_title%
+        targets:%房.targets%
         live:false
         live_status:0
         status_text::未检查
         title:
         uname:
+        face:
         cover:
         online:0
         area:
@@ -74,6 +79,7 @@ false
         项.status_text:%态文%
         项.title:%旧.title%
         项.uname:%旧.uname%
+        项.face:%旧.face%
         项.cover:%旧.cover%
         项.online:$直播取整数 %旧.online% 0$
         项.area:%旧.area%
@@ -91,46 +97,36 @@ false
     如果:%目.type%==group
         类文:群聊
     如果尾
-    目标出+:@{
+    账号列:$直播账号列 %目%$
+    项:@{
         id::%目.id%
         platform::%目.platform%
         platform_name::%平名%
-        account::%目.account%
         type::%目.type%
         type_text:%类文%
         target::%目.target%
         enabled:%目.enabled%
+        accounts:%账号列%
     }
+    目标出+:%项%
 结束
 机型:$直播发现机器人$
 @{
     status::ok
     enabled:%配.enabled%
     interval:%配.interval%
-    notify_start:%配.notify_start%
-    notify_end:%配.notify_end%
-    notify_title:%配.notify_title%
     rooms:%房出%
     targets:%目标出%
     bots:%机型%
     updated:$直播取整数 %状.updated% 0$
 }
 
-// 面板保存配置：保存启用开关、检查间隔与通知开关（面板 bili_config_save）。
+// 面板保存配置：保存启用开关与检查间隔（面板 bili_config_save）。
 [函数]面板保存配置
 数:%接口数据%
 有项:$JSON存在 %数% enabled$
 如果:!$有项$
     有项:$JSON存在 %数% interval$
-如果尾
-如果:!$有项$
-    有项:$JSON存在 %数% notify_start$
-如果尾
-如果:!$有项$
-    有项:$JSON存在 %数% notify_end$
-如果尾
-如果:!$有项$
-    有项:$JSON存在 %数% notify_title$
 如果尾
 如果:%有项%!=true
     返回 $直播错误 没有需要保存的配置项$
@@ -149,9 +145,6 @@ false
     如果尾
     配.interval:%间%
 如果尾
-配.notify_start:$直播请求布尔 %数% notify_start %配.notify_start%$
-配.notify_end:$直播请求布尔 %数% notify_end %配.notify_end%$
-配.notify_title:$直播请求布尔 %数% notify_title %配.notify_title%$
 成:$直播锁中写配置 %配%$
 如果:%成%!=true
     返回 $直播错误 配置正忙，请稍后重试$
@@ -186,10 +179,18 @@ false
     返回 $直播错误 校验直播间失败：%信.error%$
 如果尾
 备:$去除左右 %数.remark%$
+房目标列:[]
+遍历:序,目=%配.targets%
+    房目标列+:%目.id%
+结束
 新房:@{
     room_id::%号%
     remark::%备%
     enabled:true
+    notify_start:true
+    notify_end:false
+    notify_title:false
+    targets:%房目标列%
 }
 房列:%配.rooms%
 房列+:%新房%
@@ -282,6 +283,53 @@ $!直播锁中写状态 %状%$
     status::ok
 }
 
+// 面板保存房间：更新单个直播间的启用 / 通知开关与推送机器人列表（面板 bili_room_update）。
+[函数]面板保存房间
+数:%接口数据%
+号:$去除左右 %数.room_id%$
+如果:%号%==
+    返回 $直播错误 缺少直播间号$
+如果尾
+配:$直播读配置$
+新列:[]
+找:false
+遍历:序,房=%配.rooms%
+    如果:%房.room_id%==%号%
+        房.enabled:$直播请求布尔 %数% enabled %房.enabled%$
+        房.notify_start:$直播请求布尔 %数% notify_start %房.notify_start%$
+        房.notify_end:$直播请求布尔 %数% notify_end %房.notify_end%$
+        房.notify_title:$直播请求布尔 %数% notify_title %房.notify_title%$
+        如果:$JSON存在 %数% targets$
+            房目:[]
+            原目:%数.targets%
+            如果:$直播是列表 %原目%$
+                目长:$JSON长度 %原目%$
+                循环:i=%目长%
+                    编:$JSON解析 %原目% %i%$
+                    编:$去除左右 %编%$
+                    如果:%编%!=
+                        房目+:%编%
+                    如果尾
+                结束
+            如果尾
+            房.targets:%房目%
+        如果尾
+        找:true
+    如果尾
+    新列+:%房%
+结束
+如果:%找%!=true
+    返回 $直播错误 未找到直播间：%号%$
+如果尾
+配.rooms:%新列%
+成:$直播锁中写配置 %配%$
+如果:%成%!=true
+    返回 $直播错误 配置正忙，请稍后重试$
+如果尾
+@{
+    status::ok
+}
+
 // 面板刷新房间：立即巡检所有已启用的直播间并更新状态（面板 bili_room_refresh）。
 [函数]面板刷新房间
 配:$直播读配置$
@@ -306,7 +354,11 @@ $!直播锁中写状态 %状%$
 如果:%标%==
     返回 $直播错误 推送目标不能为空$
 如果尾
-账:$去除左右 %数.account%$
+账号列:$直播账号列 %数%$
+账号数:$JSON长度 %账号列%$
+如果:%账号数%<1
+    返回 $直播错误 请至少选择一个机器人账号$
+如果尾
 开:$直播请求布尔 %数% enabled true$
 编号:$去除左右 %数.id%$
 配:$直播读配置$
@@ -315,30 +367,46 @@ $!直播锁中写状态 %状%$
 如果:%编号%==
     编号:$直播生成编号$
 如果尾
+新目标:@{
+    id::%编号%
+    platform::%平%
+    type::%类%
+    target::%标%
+    enabled:%开%
+    accounts:%账号列%
+}
 遍历:序,目=%配.targets%
     如果:%目.id%==%编号%&&%找%!=true
-        新列+:@{
-            id::%编号%
-            platform::%平%
-            account::%账%
-            type::%类%
-            target::%标%
-            enabled:%开%
-        }
+        新列+:%新目标%
         找:true
     否则
         新列+:%目%
     如果尾
 结束
 如果:%找%!=true
-    新列+:@{
-        id::%编号%
-        platform::%平%
-        account::%账%
-        type::%类%
-        target::%标%
-        enabled:%开%
-    }
+    新列+:%新目标%
+    新房列:[]
+    遍历:序,房=%配.rooms%
+        房标列:[]
+        原标:%房.targets%
+        已经:false
+        如果:$直播是列表 %原标%$
+            标长:$JSON长度 %原标%$
+            循环:j=%标长%
+                标号:$JSON解析 %原标% %j%$
+                房标列+:%标号%
+                如果:%标号%==%编号%
+                    已经:true
+                如果尾
+            结束
+        如果尾
+        如果:%已经%!=true
+            房标列+:%编号%
+        如果尾
+        房.targets:%房标列%
+        新房列+:%房%
+    结束
+    配.rooms:%新房列%
 如果尾
 配.targets:%新列%
 成:$直播锁中写配置 %配%$
@@ -371,6 +439,23 @@ $!直播锁中写状态 %状%$
     返回 $直播错误 未找到推送目标：%编号%$
 如果尾
 配.targets:%新列%
+新房列:[]
+遍历:序,房=%配.rooms%
+    房标列:[]
+    原标:%房.targets%
+    如果:$直播是列表 %原标%$
+        标长:$JSON长度 %原标%$
+        循环:j=%标长%
+            标号:$JSON解析 %原标% %j%$
+            如果:%标号%!=%编号%
+                房标列+:%标号%
+            如果尾
+        结束
+    如果尾
+    房.targets:%房标列%
+    新房列+:%房%
+结束
+配.rooms:%新房列%
 成:$直播锁中写配置 %配%$
 如果:%成%!=true
     返回 $直播错误 配置正忙，请稍后重试$
@@ -438,27 +523,69 @@ $!直播锁中写状态 %状%$
     如果:%标%==
         返回 $直播错误 推送目标不能为空$
     如果尾
-    账:$去除左右 %数.account%$
+    账号列:$直播账号列 %数%$
+    账号数:$JSON长度 %账号列%$
+    如果:%账号数%<1
+        返回 $直播错误 请至少选择一个机器人账号$
+    如果尾
     目:@{
         platform::%平%
-        account::%账%
         type::%类%
         target::%标%
         enabled:true
+        accounts:%账号列%
     }
 如果尾
 换:$解码 ASCII 10$
 文:【哔哩哔哩直播推送】%换%这是一条测试消息，收到说明当前推送目标配置正确。
-果:$直播发送目标 %目% %文%$
-正常:$直播结果正常 %果%$
-如果:%正常%!=true
-    返回 $直播错误 推送失败：%果%$
+账号列:$直播账号列 %目%$
+长:$JSON长度 %账号列%$
+成功文:
+失败文:
+失败数:0
+循环:i=%长%
+    账:$JSON解析 %账号列% %i%$
+    子:@{
+        platform::%目.platform%
+        account::%账%
+        type::%目.type%
+        target::%目.target%
+    }
+    果:$直播发送目标 %子% %文%$
+    正常:$直播结果正常 %果%$
+    账文:%账%
+    如果:%账文%==
+        账文:默认账号
+    如果尾
+    如果:%正常%==true
+        结文:%果%
+        如果:%结文%==
+            结文:发送成功
+        如果尾
+        行文:%结文%
+        如果:%长%>1
+            行文:%账文%：%结文%
+        如果尾
+        如果:%成功文%!=
+            成功文:%成功文%%换%
+        如果尾
+        成功文:%成功文%%行文%
+    否则
+        失败数+:1
+        行文:%账文%：%果%
+        如果:%失败文%!=
+            失败文:%失败文%%换%
+        如果尾
+        失败文:%失败文%%行文%
+    如果尾
+结束
+如果:%失败数%>0
+    返回 $直播错误 推送失败：%失败文%$
 如果尾
-结文:%果%
-如果:%结文%==
-    结文:发送成功
+如果:%成功文%==
+    成功文:发送成功
 如果尾
 @{
     status::ok
-    result::%结文%
+    result::%成功文%
 }

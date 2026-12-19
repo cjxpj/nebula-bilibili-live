@@ -58,14 +58,33 @@ false
 如果尾
 false
 
-// 默认配置：首次运行时的监听房间、推送目标和通知开关。
+// 账号列：把目标对象里的 accounts 数组（或单个 account）规整为 JSON 字符串数组。
+[函数]直播账号列 项
+列:[]
+有:$JSON存在 %项% accounts$
+如果:%有%==true
+    原:%项.accounts%
+    如果:$直播是列表 %原%$
+        长:$JSON长度 %原%$
+        循环:i=%长%
+            账:$JSON解析 %原% %i%$
+            账:$去除左右 %账%$
+            列+:%账%
+        结束
+    如果尾
+否则
+    如果:$JSON存在 %项% account$
+        单:$去除左右 %项.account%$
+        列+:%单%
+    如果尾
+如果尾
+%列%
+
+// 默认配置：首次运行时的监听房间与推送目标。
 [函数]直播默认配置
 @{
     enabled:true
     interval:60
-    notify_start:true
-    notify_end:false
-    notify_title:false
     rooms:[]
     targets:[]
 }
@@ -98,32 +117,49 @@ false
     间:3600
 如果尾
 果.interval:%间%
-通开:true
-如果:$JSON存在 %原% notify_start$
-    如果:%原.notify_start%==false
-        通开:false
+目标列,目标号列:[]
+如果:$JSON存在 %原% targets$
+    原目标:%原.targets%
+    如果:$直播是列表 %原目标%$
+        遍历:序,项=%原目标%
+            平:$直播规范平台 %项.platform%$
+            类:$直播规范类型 %项.type%$
+            标:$去除左右 %项.target%$
+            如果:%平%!=&&%类%!=&&%标%!=
+                账号列:$直播账号列 %项%$
+                账号数:0
+                账号数:$JSON长度 %账号列%$
+                如果:%账号数%>0
+                    编号:$去除左右 %项.id%$
+                    如果:%编号%==
+                        编号:$直播生成编号$
+                    如果尾
+                    目开:true
+                    如果:$JSON存在 %项% enabled$
+                        如果:%项.enabled%==false
+                            目开:false
+                        如果尾
+                    如果尾
+                    新目标:@{
+                        id::%编号%
+                        platform::%平%
+                        type::%类%
+                        target::%标%
+                        enabled:%目开%
+                        accounts:%账号列%
+                    }
+                    目标列+:%新目标%
+                    目标号列+:%编号%
+                如果尾
+            如果尾
+        结束
     如果尾
 如果尾
-果.notify_start:%通开%
-通下:false
-如果:$JSON存在 %原% notify_end$
-    如果:%原.notify_end%==true
-        通下:true
-    如果尾
-如果尾
-果.notify_end:%通下%
-通标:false
-如果:$JSON存在 %原% notify_title$
-    如果:%原.notify_title%==true
-        通标:true
-    如果尾
-如果尾
-果.notify_title:%通标%
+果.targets:%目标列%
 房列:[]
 如果:$JSON存在 %原% rooms$
     原列:%原.rooms%
     如果:$直播是列表 %原列%$
-        长:$JSON长度 %原列%$
         遍历:序,房=%原列%
             号:$去除左右 %房.room_id%$
             如果:%号%!=
@@ -134,49 +170,56 @@ false
                         房开:false
                     如果尾
                 如果尾
-                房列+:@{
+                房标:true
+                如果:$JSON存在 %房% notify_start$
+                    如果:%房.notify_start%==false
+                        房标:false
+                    如果尾
+                如果尾
+                房下:false
+                如果:$JSON存在 %房% notify_end$
+                    如果:%房.notify_end%==true
+                        房下:true
+                    如果尾
+                如果尾
+                房题:false
+                如果:$JSON存在 %房% notify_title$
+                    如果:%房.notify_title%==true
+                        房题:true
+                    如果尾
+                如果尾
+                房目:[]
+                有目:$JSON存在 %房% targets$
+                如果:%有目%==true
+                    原目:%房.targets%
+                    如果:$直播是列表 %原目%$
+                        目长:$JSON长度 %原目%$
+                        循环:i=%目长%
+                            编:$JSON解析 %原目% %i%$
+                            编:$去除左右 %编%$
+                            如果:%编%!=
+                                房目+:%编%
+                            如果尾
+                        结束
+                    如果尾
+                否则
+                    房目:%目标号列%
+                如果尾
+                新房间:@{
                     room_id::%号%
                     remark::%房注%
                     enabled:%房开%
+                    notify_start:%房标%
+                    notify_end:%房下%
+                    notify_title:%房题%
+                    targets:%房目%
                 }
+                房列+:%新房间%
             如果尾
         结束
     如果尾
 如果尾
 果.rooms:%房列%
-目标列:[]
-如果:$JSON存在 %原% targets$
-    原目标:%原.targets%
-    如果:$直播是列表 %原目标%$
-        遍历:序,项=%原目标%
-            平:$直播规范平台 %项.platform%$
-            类:$直播规范类型 %项.type%$
-            标:$去除左右 %项.target%$
-            如果:%平%!=&&%类%!=&&%标%!=
-                账号:$去除左右 %项.account%$
-                编号:$去除左右 %项.id%$
-                如果:%编号%==
-                    编号:$直播生成编号$
-                如果尾
-                目开:true
-                如果:$JSON存在 %项% enabled$
-                    如果:%项.enabled%==false
-                        目开:false
-                    如果尾
-                如果尾
-                目标列+:@{
-                    id::%编号%
-                    platform::%平%
-                    account::%账号%
-                    type::%类%
-                    target::%标%
-                    enabled:%目开%
-                }
-            如果尾
-        结束
-    如果尾
-如果尾
-果.targets:%目标列%
 %果%
 
 // 写配置：确保数据目录存在后保存配置。

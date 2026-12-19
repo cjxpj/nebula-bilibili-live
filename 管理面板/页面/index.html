@@ -1,0 +1,623 @@
+<link rel="stylesheet" href="./style.css">
+
+<div class="bili" id="app">
+  <div class="topbar">
+    <div class="title-area">
+      <div class="title">哔哩哔哩直播推送</div>
+      <div class="sub" id="summary">加载中…</div>
+    </div>
+    <div class="top-ops">
+      <button id="refreshAll" class="nb-btn" type="button" title="立即检查所有已启用的直播间">立即检查</button>
+      <button id="reload" class="nb-btn" type="button">刷新</button>
+    </div>
+  </div>
+
+  <div class="scroll">
+    <section class="card settings-card">
+      <div class="settings-row">
+        <label class="nb-switch" title="启用监控">
+          <input id="enabled" type="checkbox" checked>
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+        <span class="switch-label">启用监控</span>
+        <div class="field-inline">
+          <span>检查间隔</span>
+          <input id="interval" class="nb-input num-input" type="number" min="10" max="3600" step="1" autocomplete="off">
+          <span>秒</span>
+        </div>
+        <div class="checks">
+          <label class="nb-check"><input id="notifyStart" type="checkbox" checked> 开播推送</label>
+          <label class="nb-check"><input id="notifyEnd" type="checkbox"> 下播通知</label>
+          <label class="nb-check"><input id="notifyTitle" type="checkbox"> 标题变更</label>
+        </div>
+        <button id="saveSettings" class="nb-btn nb-btn-primary" type="button">保存设置</button>
+      </div>
+      <div class="nb-hint">定时向 B站查询直播间状态；开播 / 下播 / 标题变化时推送到下方所有已启用的机器人目标。</div>
+    </section>
+
+    <div class="columns">
+      <section class="card">
+        <div class="section-head">
+          <h3>监听直播间 <span id="roomCount" class="count"></span></h3>
+        </div>
+        <div class="add-row">
+          <input id="roomInput" class="nb-input" type="text" placeholder="直播间号或链接，例如 123456 或 https://live.bilibili.com/123456" autocomplete="off">
+          <input id="remarkInput" class="nb-input remark-input" type="text" placeholder="备注（可选）" autocomplete="off">
+          <button id="addRoom" class="nb-btn nb-btn-primary" type="button">添加</button>
+        </div>
+        <div id="roomEmpty" class="empty" hidden>还没有监听直播间，输入房间号或直播间链接添加。</div>
+        <div id="roomList" class="list"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h3>推送目标（指定机器人） <span id="targetCount" class="count"></span></h3>
+        </div>
+        <div class="target-form">
+          <div class="nb-field">
+            <label for="tPlatform">机器人平台</label>
+            <select id="tPlatform" class="nb-select"></select>
+          </div>
+          <div class="nb-field">
+            <label for="tAccount">机器人账号</label>
+            <input id="tAccount" class="nb-input" list="accountList" placeholder="选择或填写账号节" autocomplete="off">
+            <datalist id="accountList"></datalist>
+            <span class="nb-hint" id="accountHint"></span>
+          </div>
+          <div class="nb-field">
+            <label for="tType">目标类型</label>
+            <select id="tType" class="nb-select">
+              <option value="group">群聊</option>
+              <option value="user">私聊</option>
+            </select>
+          </div>
+          <div class="nb-field target-id-field">
+            <label for="tTarget" id="tTargetLabel">目标 ID</label>
+            <input id="tTarget" class="nb-input" type="text" placeholder="" autocomplete="off">
+          </div>
+          <button id="addTarget" class="nb-btn nb-btn-primary" type="button">添加目标</button>
+        </div>
+        <div id="targetEmpty" class="empty" hidden>还没有推送目标，选择机器人平台并填写群号 / 用户 ID 添加。</div>
+        <div id="targetList" class="list target-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="nb-toast"></div>
+</div>
+
+<script>
+(async function () {
+  const nebula = await window.__nebulaReady
+  const api = nebula.apiPost
+  const $ = (id) => document.getElementById(id)
+
+  const PLATFORMS = [
+    { id: 'qq', name: 'QQ官方机器人', groupLabel: '群 OpenID', userLabel: '用户 OpenID', groupPh: '群 OpenID，例如 ABCD1234', userPh: '用户 OpenID' },
+    { id: 'feishu', name: '飞书机器人', groupLabel: '群 chat_id', userLabel: '用户 open_id', groupPh: '群 chat_id，例如 oc_xxx', userPh: '用户 open_id，例如 ou_xxx' },
+    { id: 'yunhu', name: '云湖机器人', groupLabel: '群 ID', userLabel: '用户 ID', groupPh: '群 ID', userPh: '用户 ID' },
+    { id: 'dingtalk', name: '钉钉机器人', groupLabel: '会话 ID', userLabel: '用户 ID', groupPh: '会话 ID（openConversationId）', userPh: '用户 ID' },
+    { id: 'wechat', name: '微信机器人', groupLabel: '用户 ID', userLabel: '用户 ID', groupPh: '用户 ID', userPh: '用户 ID（需先给机器人发过消息）' },
+    { id: 'discord', name: 'Discord机器人', groupLabel: '频道 ID', userLabel: '用户 ID', groupPh: '频道 ID', userPh: '用户 ID' },
+  ]
+
+  let state = { enabled: true, interval: 60, notify_start: true, notify_end: false, notify_title: false, rooms: [], targets: [], bots: {}, updated: 0 }
+  let settingsDirty = false
+  let busy = false
+  let toastTimer = 0
+  let pollTimer = 0
+  const testResults = new Map()
+
+  function toast(msg, isErr) {
+    const el = $('toast')
+    el.textContent = msg
+    el.className = 'nb-toast' + (isErr ? ' err' : '')
+    el.style.display = 'block'
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => { el.style.display = 'none' }, 3200)
+  }
+
+  function platformMeta(id) {
+    return PLATFORMS.find((p) => p.id === id) || PLATFORMS[0]
+  }
+
+  function platformName(id, fallback) {
+    const meta = PLATFORMS.find((p) => p.id === id)
+    return meta ? meta.name : (fallback || id || '未知平台')
+  }
+
+  function formatTime(ts) {
+    const n = Number(ts) || 0
+    if (!n) return ''
+    try {
+      return new Date(n * 1000).toLocaleString('zh-CN', { hour12: false })
+    } catch (e) {
+      return String(n)
+    }
+  }
+
+  function setBusy(text) {
+    $('refreshAll').disabled = !!text
+    $('refreshAll').textContent = text || '立即检查'
+  }
+
+  function applySettings() {
+    $('enabled').checked = state.enabled !== false
+    $('interval').value = String(Number(state.interval) || 60)
+    $('notifyStart').checked = state.notify_start !== false
+    $('notifyEnd').checked = state.notify_end === true
+    $('notifyTitle').checked = state.notify_title === true
+    settingsDirty = false
+  }
+
+  function renderSummary() {
+    const rooms = Array.isArray(state.rooms) ? state.rooms : []
+    const targets = Array.isArray(state.targets) ? state.targets : []
+    const roomOn = rooms.filter((r) => r.enabled === true).length
+    const targetOn = targets.filter((t) => t.enabled === true).length
+    const live = rooms.filter((r) => r.live === true).length
+    const bits = []
+    bits.push(state.enabled === false ? '监控已停用' : '监控运行中')
+    bits.push('直播间 ' + rooms.length + ' 个（启用 ' + roomOn + '，直播中 ' + live + '）')
+    bits.push('推送目标 ' + targets.length + ' 个（启用 ' + targetOn + '）')
+    if (state.updated > 0) bits.push('上次检查 ' + formatTime(state.updated))
+    $('summary').textContent = bits.join(' · ')
+  }
+
+  function makeTag(text, cls) {
+    const el = document.createElement('span')
+    el.className = 'nb-tag' + (cls ? ' ' + cls : '')
+    el.textContent = text
+    return el
+  }
+
+  function addSwitch(checked, disabled, title, onChange) {
+    const label = document.createElement('label')
+    label.className = 'nb-switch'
+    label.title = title || ''
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.checked = checked === true
+    input.disabled = !!disabled
+    input.addEventListener('change', async () => {
+      const next = input.checked
+      input.disabled = true
+      try {
+        await onChange(next)
+      } catch (e) {
+        input.checked = !next
+        toast((e && e.message ? e.message : String(e)), true)
+      } finally {
+        input.disabled = false
+      }
+    })
+    const track = document.createElement('span')
+    track.className = 'track'
+    const thumb = document.createElement('span')
+    thumb.className = 'thumb'
+    track.appendChild(thumb)
+    label.appendChild(input)
+    label.appendChild(track)
+    return label
+  }
+
+  function renderRooms() {
+    const rooms = Array.isArray(state.rooms) ? state.rooms : []
+    const box = $('roomList')
+    box.innerHTML = ''
+    const enabledCount = rooms.filter((r) => r.enabled === true).length
+    $('roomCount').textContent = rooms.length ? ('共 ' + rooms.length + ' 个 · 启用 ' + enabledCount + ' 个') : ''
+    $('roomEmpty').hidden = rooms.length > 0
+
+    for (const it of rooms) {
+      const row = document.createElement('div')
+      row.className = 'room' + (it.enabled === true ? '' : ' off')
+
+      const cover = document.createElement('div')
+      cover.className = 'room-cover'
+      const src = String(it.cover || '')
+      if (/^https?:\/\//i.test(src)) {
+        const img = document.createElement('img')
+        img.src = src
+        img.alt = ''
+        img.loading = 'lazy'
+        img.referrerPolicy = 'no-referrer'
+        img.addEventListener('error', () => { cover.textContent = 'B站直播' })
+        cover.appendChild(img)
+      } else {
+        cover.textContent = 'B站直播'
+      }
+      row.appendChild(cover)
+
+      const main = document.createElement('div')
+      main.className = 'room-main'
+
+      const head = document.createElement('div')
+      head.className = 'room-head'
+      const liveCls = it.live === true ? 'live' : (Number(it.live_status) === 2 ? 'round' : '')
+      head.appendChild(makeTag(it.status_text || '未检查', liveCls))
+      if (it.enabled !== true) head.appendChild(makeTag('已停用'))
+      const nameEl = document.createElement('span')
+      nameEl.className = 'room-name'
+      nameEl.textContent = it.uname || it.remark || ('直播间 ' + (it.room_id || ''))
+      nameEl.title = nameEl.textContent
+      head.appendChild(nameEl)
+      if (it.live === true && Number(it.online) > 0) {
+        head.appendChild(makeTag(Number(it.online).toLocaleString() + ' 人气', 'info'))
+      }
+      main.appendChild(head)
+
+      const titleEl = document.createElement('div')
+      titleEl.className = 'room-title'
+      titleEl.textContent = it.title || '暂无标题'
+      main.appendChild(titleEl)
+
+      const metaBits = ['房间号 ' + (it.room_id || '')]
+      if (it.area) metaBits.push('分区 ' + it.area)
+      if (it.remark) metaBits.push('备注 ' + it.remark)
+      const metaEl = document.createElement('div')
+      metaEl.className = 'room-meta'
+      metaEl.textContent = metaBits.join(' · ')
+      main.appendChild(metaEl)
+
+      const timeBits = []
+      if (it.checked_text) timeBits.push('检查于 ' + it.checked_text)
+      if (it.uname && it.remark) timeBits.push('主播 ' + it.uname)
+      if (timeBits.length) {
+        const timeEl = document.createElement('div')
+        timeEl.className = 'room-meta'
+        timeEl.textContent = timeBits.join(' · ')
+        main.appendChild(timeEl)
+      }
+
+      if (it.error) {
+        const errEl = document.createElement('div')
+        errEl.className = 'room-error'
+        errEl.textContent = '检查失败：' + it.error
+        main.appendChild(errEl)
+      }
+
+      const ops = document.createElement('div')
+      ops.className = 'room-ops'
+      ops.appendChild(addSwitch(it.enabled === true, busy, it.enabled === true ? '监听中：点击停用' : '已停用：点击启用', async (next) => {
+        await api({ type: 'bili_room_toggle', data: { room_id: it.room_id, enabled: next } }, { noRetry: true })
+        toast(next ? '已启用监听 ' + (it.uname || it.room_id) : '已停用监听 ' + (it.uname || it.room_id))
+        await load(true)
+      }))
+      if (/^https?:\/\//i.test(String(it.link || ''))) {
+        const link = document.createElement('a')
+        link.className = 'nb-btn nb-btn-small'
+        link.href = it.link
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = '打开直播间'
+        ops.appendChild(link)
+      }
+      const delBtn = document.createElement('button')
+      delBtn.type = 'button'
+      delBtn.className = 'nb-btn nb-btn-small nb-btn-danger'
+      delBtn.textContent = '删除'
+      delBtn.addEventListener('click', async () => {
+        if (busy) return
+        const label = it.uname || it.remark || it.room_id
+        if (!confirm('确定删除监听直播间「' + label + '」？')) return
+        busy = true
+        try {
+          await api({ type: 'bili_room_remove', data: { room_id: it.room_id } }, { noRetry: true })
+          toast('已删除直播间 ' + label)
+          await load(true)
+        } catch (e) {
+          toast('删除失败：' + (e && e.message ? e.message : e), true)
+        } finally {
+          busy = false
+          renderRooms()
+        }
+      })
+      ops.appendChild(delBtn)
+      main.appendChild(ops)
+      row.appendChild(main)
+      box.appendChild(row)
+    }
+  }
+
+  function renderTargets() {
+    const targets = Array.isArray(state.targets) ? state.targets : []
+    const box = $('targetList')
+    box.innerHTML = ''
+    const enabledCount = targets.filter((t) => t.enabled === true).length
+    $('targetCount').textContent = targets.length ? ('共 ' + targets.length + ' 个 · 启用 ' + enabledCount + ' 个') : ''
+    $('targetEmpty').hidden = targets.length > 0
+
+    for (const it of targets) {
+      const row = document.createElement('div')
+      row.className = 'target-item' + (it.enabled === true ? '' : ' off')
+
+      const main = document.createElement('div')
+      main.className = 'target-main'
+
+      const head = document.createElement('div')
+      head.className = 'target-head'
+      head.appendChild(makeTag(platformName(it.platform, it.platform_name)))
+      const accText = String(it.account || '').trim()
+      const label = document.createElement('span')
+      label.textContent = accText ? ('账号 ' + accText) : '默认账号'
+      head.appendChild(label)
+      if (it.enabled !== true) head.appendChild(makeTag('已停用'))
+      main.appendChild(head)
+
+      const sub = document.createElement('div')
+      sub.className = 'target-sub'
+      const typeText = it.type_text || (it.type === 'group' ? '群聊' : '私聊')
+      sub.textContent = typeText + ' · 目标 ' + (it.target || '')
+      main.appendChild(sub)
+
+      const result = testResults.get(it.id)
+      if (result) {
+        const resEl = document.createElement('div')
+        resEl.className = 'target-result ' + (result.ok ? 'ok' : 'err')
+        resEl.textContent = (result.ok ? '测试成功：' : '测试失败：') + result.text
+        main.appendChild(resEl)
+      }
+      row.appendChild(main)
+
+      const ops = document.createElement('div')
+      ops.className = 'target-ops'
+      ops.appendChild(addSwitch(it.enabled === true, busy, it.enabled === true ? '已启用：点击停用' : '已停用：点击启用', async (next) => {
+        await api({ type: 'bili_target_toggle', data: { id: it.id, enabled: next } }, { noRetry: true })
+        toast(next ? '已启用推送目标' : '已停用推送目标')
+        await load(true)
+      }))
+
+      const testBtn = document.createElement('button')
+      testBtn.type = 'button'
+      testBtn.className = 'nb-btn nb-btn-small'
+      testBtn.textContent = '测试'
+      testBtn.title = '向该机器人目标发送一条测试消息'
+      testBtn.addEventListener('click', async () => {
+        if (busy) return
+        busy = true
+        testBtn.disabled = true
+        testBtn.textContent = '发送中…'
+        try {
+          const data = await api({ type: 'bili_test_push', data: { id: it.id } }, { noRetry: true, timeout: 30000 })
+          const text = data && data.result ? String(data.result) : '发送成功'
+          testResults.set(it.id, { ok: true, text })
+          toast('测试消息已发送：' + text)
+        } catch (e) {
+          const text = e && e.message ? e.message : String(e)
+          testResults.set(it.id, { ok: false, text })
+          toast('测试推送失败：' + text, true)
+        } finally {
+          busy = false
+          testBtn.disabled = false
+          testBtn.textContent = '测试'
+          renderTargets()
+        }
+      })
+      ops.appendChild(testBtn)
+
+      const delBtn = document.createElement('button')
+      delBtn.type = 'button'
+      delBtn.className = 'nb-btn nb-btn-small nb-btn-danger'
+      delBtn.textContent = '删除'
+      delBtn.addEventListener('click', async () => {
+        if (busy) return
+        if (!confirm('确定删除该推送目标？')) return
+        busy = true
+        try {
+          await api({ type: 'bili_target_remove', data: { id: it.id } }, { noRetry: true })
+          testResults.delete(it.id)
+          toast('已删除推送目标')
+          await load(true)
+        } catch (e) {
+          toast('删除失败：' + (e && e.message ? e.message : e), true)
+        } finally {
+          busy = false
+          renderTargets()
+        }
+      })
+      ops.appendChild(delBtn)
+      row.appendChild(ops)
+      box.appendChild(row)
+    }
+  }
+
+  function updateAccountHint() {
+    const pid = $('tPlatform').value
+    const meta = platformMeta(pid)
+    const bots = Array.isArray((state.bots || {})[pid]) ? state.bots[pid] : []
+    const list = $('accountList')
+    list.innerHTML = ''
+    const labels = []
+    for (const b of bots) {
+      if (b.account) {
+        const opt = document.createElement('option')
+        opt.value = b.account
+        opt.label = b.label || b.account
+        list.appendChild(opt)
+      }
+      labels.push((b.label || b.account || '默认') + (b.enabled === true ? '' : '（未启用）'))
+    }
+    if (labels.length) {
+      $('accountHint').textContent = '检测到：' + labels.join('；')
+    } else if (pid === 'yunhu') {
+      $('accountHint').textContent = '云湖机器人使用默认配置账号，可留空'
+    } else {
+      $('accountHint').textContent = '未检测到 ' + meta.name + ' 配置，请先到「对接机器人」添加'
+    }
+    if (pid === 'yunhu') {
+      $('tAccount').placeholder = '默认账号，可留空'
+    } else {
+      $('tAccount').placeholder = '选择或填写 ' + meta.name + ' 的账号节'
+    }
+  }
+
+  function updateTargetHints() {
+    const pid = $('tPlatform').value
+    const meta = platformMeta(pid)
+    const isGroup = $('tType').value === 'group'
+    $('tTargetLabel').textContent = isGroup ? meta.groupLabel : meta.userLabel
+    $('tTarget').placeholder = isGroup ? meta.groupPh : meta.userPh
+  }
+
+  function renderAll() {
+    renderSummary()
+    renderRooms()
+    renderTargets()
+    updateAccountHint()
+    updateTargetHints()
+  }
+
+  async function load(silent) {
+    try {
+      const data = await api({ type: 'bili_state' }, { noRetry: true })
+      if (data && typeof data === 'object') state = Object.assign({}, state, data)
+      if (!settingsDirty) applySettings()
+      renderAll()
+      if (!silent && state.updated === 0) {
+        // 首次加载完成，无需额外提示
+      }
+    } catch (e) {
+      if (!silent) toast('加载失败：' + (e && e.message ? e.message : e), true)
+    }
+  }
+
+  async function saveSettings() {
+    const interval = Number($('interval').value)
+    if (!Number.isInteger(interval) || interval < 10 || interval > 3600) {
+      toast('检查间隔必须为 10 到 3600 之间的整数秒', true)
+      $('interval').focus()
+      return
+    }
+    const btn = $('saveSettings')
+    btn.disabled = true
+    try {
+      await api({
+        type: 'bili_config_save',
+        data: {
+          enabled: $('enabled').checked,
+          interval,
+          notify_start: $('notifyStart').checked,
+          notify_end: $('notifyEnd').checked,
+          notify_title: $('notifyTitle').checked,
+        },
+      }, { noRetry: true })
+      settingsDirty = false
+      toast('已保存设置')
+      await load(true)
+    } catch (e) {
+      toast('保存失败：' + (e && e.message ? e.message : e), true)
+    } finally {
+      btn.disabled = false
+    }
+  }
+
+  async function addRoom() {
+    if (busy) return
+    const input = $('roomInput').value.trim()
+    if (!input) {
+      toast('请输入直播间号或直播间链接', true)
+      $('roomInput').focus()
+      return
+    }
+    const btn = $('addRoom')
+    busy = true
+    btn.disabled = true
+    btn.textContent = '校验中…'
+    try {
+      await api({
+        type: 'bili_room_add',
+        data: { input, remark: $('remarkInput').value.trim() },
+      }, { noRetry: true, timeout: 30000 })
+      $('roomInput').value = ''
+      $('remarkInput').value = ''
+      toast('已添加监听直播间')
+      await load(true)
+    } catch (e) {
+      toast('添加失败：' + (e && e.message ? e.message : e), true)
+    } finally {
+      busy = false
+      btn.disabled = false
+      btn.textContent = '添加'
+      renderRooms()
+    }
+  }
+
+  async function refreshAll() {
+    if (busy) return
+    busy = true
+    setBusy('检查中…')
+    try {
+      const data = await api({ type: 'bili_room_refresh' }, { noRetry: true, timeout: 60000 })
+      await load(true)
+      if (data && data.result === 'busy') toast('后台正在检查中，稍后自动刷新状态')
+      else toast('已完成一次直播状态检查')
+    } catch (e) {
+      toast('检查失败：' + (e && e.message ? e.message : e), true)
+    } finally {
+      busy = false
+      setBusy('')
+      renderRooms()
+    }
+  }
+
+  async function addTarget() {
+    if (busy) return
+    const platform = $('tPlatform').value
+    const account = $('tAccount').value.trim()
+    const type = $('tType').value
+    const target = $('tTarget').value.trim()
+    if (!target) {
+      toast('请填写推送目标 ID', true)
+      $('tTarget').focus()
+      return
+    }
+    const btn = $('addTarget')
+    busy = true
+    btn.disabled = true
+    try {
+      await api({
+        type: 'bili_target_save',
+        data: { platform, account, type, target, enabled: true },
+      }, { noRetry: true })
+      $('tTarget').value = ''
+      toast('已添加推送目标')
+      await load(true)
+    } catch (e) {
+      toast('添加失败：' + (e && e.message ? e.message : e), true)
+    } finally {
+      busy = false
+      btn.disabled = false
+      renderTargets()
+    }
+  }
+
+  // 初始化平台下拉
+  for (const p of PLATFORMS) {
+    const opt = document.createElement('option')
+    opt.value = p.id
+    opt.textContent = p.name
+    $('tPlatform').appendChild(opt)
+  }
+
+  $('enabled').addEventListener('change', () => { settingsDirty = true })
+  $('interval').addEventListener('input', () => { settingsDirty = true })
+  $('notifyStart').addEventListener('change', () => { settingsDirty = true })
+  $('notifyEnd').addEventListener('change', () => { settingsDirty = true })
+  $('notifyTitle').addEventListener('change', () => { settingsDirty = true })
+  $('saveSettings').addEventListener('click', saveSettings)
+  $('addRoom').addEventListener('click', addRoom)
+  $('roomInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') addRoom() })
+  $('refreshAll').addEventListener('click', refreshAll)
+  $('reload').addEventListener('click', () => load(false))
+  $('tPlatform').addEventListener('change', () => { updateAccountHint(); updateTargetHints() })
+  $('tType').addEventListener('change', updateTargetHints)
+  $('addTarget').addEventListener('click', addTarget)
+  $('tTarget').addEventListener('keydown', (e) => { if (e.key === 'Enter') addTarget() })
+
+  await load(false)
+  pollTimer = setInterval(() => {
+    if (!document.hidden && !busy) load(true)
+  }, 8000)
+})()
+</script>

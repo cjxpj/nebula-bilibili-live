@@ -1,0 +1,7 @@
+{
+  "title": "哔哩哔哩直播推送",
+  "icon": "VideoCamera",
+  "group": "设置",
+  "order": 17,
+  "page": "index.html"
+}

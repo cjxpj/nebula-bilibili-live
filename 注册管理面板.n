@@ -133,7 +133,7 @@ false
 如果尾
 配:$直播读配置$
 配.enabled:$直播请求布尔 %数% enabled %配.enabled%$
-如果:$JSON存在 %数% interval$
+如果:interval in %数%
     间文:$去除左右 %数.interval%$
     合:$匹配整数 %间文%$
     如果:%合%!=true
@@ -299,7 +299,7 @@ $!直播锁中写状态 %状%$
         房.notify_start:$直播请求布尔 %数% notify_start %房.notify_start%$
         房.notify_end:$直播请求布尔 %数% notify_end %房.notify_end%$
         房.notify_title:$直播请求布尔 %数% notify_title %房.notify_title%$
-        如果:$JSON存在 %数% targets$
+        如果:targets in %数%
             房目:[]
             原目:%数.targets%
             如果:$直播是列表 %原目%$

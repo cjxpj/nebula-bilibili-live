@@ -61,8 +61,7 @@ false
 // 账号列：把目标对象里的 accounts 数组（或单个 account）规整为 JSON 字符串数组。
 [函数]直播账号列 项
 列:[]
-有:$JSON存在 %项% accounts$
-如果:%有%==true
+如果:accounts in %项%
     原:%项.accounts%
     如果:$直播是列表 %原%$
         长:$JSON长度 %原%$
@@ -73,7 +72,7 @@ false
         结束
     如果尾
 否则
-    如果:$JSON存在 %项% account$
+    如果:account in %项%
         单:$去除左右 %项.account%$
         列+:%单%
     如果尾
@@ -103,10 +102,8 @@ false
 原:%净%
 果:@{}
 开:true
-如果:$JSON存在 %原% enabled$
-    如果:%原.enabled%==false
-        开:false
-    如果尾
+如果:enabled in %原%&&%原.enabled%==false
+    开:false
 如果尾
 果.enabled:%开%
 间:$直播取整数 %原.interval% 60$
@@ -118,7 +115,7 @@ false
 如果尾
 果.interval:%间%
 目标列,目标号列:[]
-如果:$JSON存在 %原% targets$
+如果:targets in %原%
     原目标:%原.targets%
     如果:$直播是列表 %原目标%$
         遍历:序,项=%原目标%
@@ -135,10 +132,8 @@ false
                         编号:$直播生成编号$
                     如果尾
                     目开:true
-                    如果:$JSON存在 %项% enabled$
-                        如果:%项.enabled%==false
-                            目开:false
-                        如果尾
+                    如果:enabled in %项%&&%项.enabled%==false
+                        目开:false
                     如果尾
                     新目标:@{
                         id::%编号%
@@ -157,7 +152,7 @@ false
 如果尾
 果.targets:%目标列%
 房列:[]
-如果:$JSON存在 %原% rooms$
+如果:rooms in %原%
     原列:%原.rooms%
     如果:$直播是列表 %原列%$
         遍历:序,房=%原列%
@@ -165,32 +160,23 @@ false
             如果:%号%!=
                 房注:$去除左右 %房.remark%$
                 房开:true
-                如果:$JSON存在 %房% enabled$
-                    如果:%房.enabled%==false
-                        房开:false
-                    如果尾
+                如果:enabled in %房%&&%房.enabled%==false
+                    房开:false
                 如果尾
                 房标:true
-                如果:$JSON存在 %房% notify_start$
-                    如果:%房.notify_start%==false
-                        房标:false
-                    如果尾
+                如果:notify_start in %房%&&%房.notify_start%==false
+                    房标:false
                 如果尾
                 房下:false
-                如果:$JSON存在 %房% notify_end$
-                    如果:%房.notify_end%==true
-                        房下:true
-                    如果尾
+                如果:notify_end in %房%&&%房.notify_end%==true
+                    房下:true
                 如果尾
                 房题:false
-                如果:$JSON存在 %房% notify_title$
-                    如果:%房.notify_title%==true
-                        房题:true
-                    如果尾
+                如果:notify_title in %房%&&%房.notify_title%==true
+                    房题:true
                 如果尾
                 房目:[]
-                有目:$JSON存在 %房% targets$
-                如果:%有目%==true
+                如果:targets in %房%
                     原目:%房.targets%
                     如果:$直播是列表 %原目%$
                         目长:$JSON长度 %原目%$

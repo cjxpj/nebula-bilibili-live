@@ -4,7 +4,7 @@
 
 - 版本：2.0.0
 - 地址：`github.com/cjxpj/nebula-bilibili-live`
-- 适配：星云引擎适配版本 8
+- 适配：星云引擎适配版本 9
 - 许可：MIT
 
 ## 功能特性
